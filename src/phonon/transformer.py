@@ -1,6 +1,9 @@
+from dataclasses import dataclass
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+
 
 class RoPE(nn.Module):
     def __init__(self, d, base, max_len):
@@ -22,7 +25,7 @@ class RoPE(nn.Module):
 
 
 class MHA(nn.Module):
-    def __init__(self, d, nheads, dropout=0.1, base=10000, max_len = 1024):
+    def __init__(self, d, nheads, dropout=0.1, base=10000, max_len = 8192):
         super().__init__()
         assert d%nheads==0, "invalid number of heads."
         self.dhead = d // nheads
@@ -45,4 +48,44 @@ class MHA(nn.Module):
             dropout_p=self.dropout.p if self.training else 0.0,
         )
         return self.out(output.transpose(1,2).reshape(B, N, self.dmodel))
+
+
+class Block(nn.Module):
+    def __init__(self, d, nheads, dropout, base, max_len, hidden_dim):
+        super().__init__()
+        self.attn = MHA(d, nheads, dropout, base, max_len)
+        self.mlp = nn.Sequential(nn.Linear(d, hidden_dim, bias=False), nn.GELU(), nn.Linear(hidden_dim, d, bias=False))
+        self.norm1 = nn.LayerNorm(d)
+        self.norm2 = nn.LayerNorm(d)
+    def forward(self, x, offset):
+        x = x + self.attn(self.norm1(x), offset)
+        x = x + self.mlp(self.norm2(x))
+        return x
+
+
+
+@dataclass
+class ModelConfig:
+    dmodel : int = 512
+    nheads : int = 8
+    dropout : float = 0.1
+    rope_base : float = 10000.0
+    max_len : int = 8192
+    nlayers : int = 6
+    hidden_dim : int = 2048
+    vocab_size : int = 4001
+
+class Transformer(nn.Module):
+    def __init__(self, cfg: ModelConfig):
+        super().__init__()
+        self.blocks = nn.ModuleList([Block(cfg.dmodel, cfg.nheads, cfg.dropout, cfg.rope_base, cfg.max_len, cfg.hidden_dim) for _ in range(cfg.nlayers)])
+        self.final_norm = nn.LayerNorm(cfg.dmodel)
+        self.embedding = nn.Embedding(cfg.vocab_size, cfg.dmodel, padding_idx=3)
+        self.stop_head = nn.Linear(cfg.dmodel, 1)
+
+    def forward(self, x, offset=0):
+        for block in self.blocks: 
+            x = block(x, offset)
+        x = self.final_norm(x)
+        return x, self.stop_head(x)
 
