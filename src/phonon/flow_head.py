@@ -21,7 +21,7 @@ class FlowBlock(nn.Module):
 class TimeEmbedding(nn.Module):
     def __init__(self, wavedim: int = 256, dim: int = 512, base: float = 10000.0):
         super().__init__()
-        self.freqs = base ** (-2*torch.arange(wavedim//2)/wavedim)
+        self.register_buffer('freqs', base ** (-2*torch.arange(wavedim//2)/wavedim), persistent=False)
         self.mlp = nn.Sequential(nn.Linear(wavedim, dim), nn.SiLU(), nn.Linear(dim, dim))
         self.rms = nn.RMSNorm(dim, 1e-5)
 
@@ -30,3 +30,35 @@ class TimeEmbedding(nn.Module):
         waves = torch.cat([torch.cos(angles), torch.sin(angles)], dim=-1)
         return self.rms(self.mlp(waves))
 
+class FinalLayer(nn.Module):
+    def __init__(self, dim: int = 512, out_dim : int = 32):
+        super().__init__()
+        self.dim = dim
+        self.lin = nn.Sequential(nn.SiLU(), nn.Linear(dim, 2*dim))
+        self.norm = nn.LayerNorm(dim, eps=1e-6, elementwise_affine=False)
+        self.out = nn.Linear(dim, out_dim)
+
+    def forward(self, h, cond):
+        shift, scale = self.lin(cond).split(self.dim, dim=-1)
+        m = self.norm(h)*(1+scale) + shift
+        return self.out(m)
+
+class FlowHead(nn.Module):
+    def __init__(self, vec_dim: int = 32, dim: int = 512, base: float = 10000.0, n_layers = 6):
+        super().__init__()
+        self.xproj = nn.Linear(vec_dim, dim)
+        self.latentproj = nn.Linear(dim, dim)
+        self.s_embedding = TimeEmbedding(dim//2, dim, base)
+        self.t_embedding = TimeEmbedding(dim//2, dim, base)
+        self.blocks = nn.ModuleList([FlowBlock(dim) for _ in range(n_layers)])
+        self.final = FinalLayer(dim, vec_dim)
+
+    def forward(self, x, s, t, c):
+        h = self.xproj(x)
+        cond = self.latentproj(c) + 1/2*(t + s)
+        for block in self.blocks:
+            h = block(h, cond)
+        return self.final(h, cond)
+
+model = FlowHead()
+print(f"parameter count is : {sum(p.numel() for p in model.parameters())}")
