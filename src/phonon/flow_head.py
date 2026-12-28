@@ -60,5 +60,5 @@ class FlowHead(nn.Module):
             h = block(h, cond)
         return self.final(h, cond)
 
-model = FlowHead()
-print(f"parameter count is : {sum(p.numel() for p in model.parameters())}")
+# model = FlowHead()
+# print(f"parameter count is : {sum(p.numel() for p in model.parameters())}")

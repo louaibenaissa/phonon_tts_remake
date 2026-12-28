@@ -80,12 +80,10 @@ class Transformer(nn.Module):
         super().__init__()
         self.blocks = nn.ModuleList([Block(cfg.dmodel, cfg.nheads, cfg.dropout, cfg.rope_base, cfg.max_len, cfg.hidden_dim) for _ in range(cfg.nlayers)])
         self.final_norm = nn.LayerNorm(cfg.dmodel)
-        self.embedding = nn.Embedding(cfg.vocab_size, cfg.dmodel, padding_idx=3)
-        self.stop_head = nn.Linear(cfg.dmodel, 1)
 
     def forward(self, x, offset=0):
         for block in self.blocks: 
             x = block(x, offset)
         x = self.final_norm(x)
-        return x, self.stop_head(x)
+        return x
 
