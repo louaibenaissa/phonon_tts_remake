@@ -4,6 +4,15 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+class LayerNorm(nn.LayerNorm):
+    def forward(self, x):
+        mean = x.mean(-1, keepdim=True)
+        var = x.var(-1, unbiased=False, keepdim=True)
+        x = (x - mean) * torch.rsqrt(var + self.eps)
+        if self.elementwise_affine:
+            x = x * self.weight + self.bias
+        return x
+
 
 class FlowBlock(nn.Module):
     def __init__(self, dim: int = 512):
@@ -11,7 +20,7 @@ class FlowBlock(nn.Module):
         self.dim = dim
         self.lin = nn.Sequential(nn.SiLU(), nn.Linear(dim, 3*dim))
         self.out = nn.Sequential(nn.Linear(dim, dim), nn.SiLU(), nn.Linear(dim, dim))
-        self.norm = nn.LayerNorm(dim, eps=1e-6)
+        self.norm = LayerNorm(dim, eps=1e-6)
     def forward(self, h, cond):
         ssg = self.lin(cond)
         shift, scale, gate = ssg.split(self.dim, dim=-1)
@@ -35,7 +44,7 @@ class FinalLayer(nn.Module):
         super().__init__()
         self.dim = dim
         self.lin = nn.Sequential(nn.SiLU(), nn.Linear(dim, 2*dim))
-        self.norm = nn.LayerNorm(dim, eps=1e-6, elementwise_affine=False)
+        self.norm = LayerNorm(dim, eps=1e-6, elementwise_affine=False)
         self.out = nn.Linear(dim, out_dim)
 
     def forward(self, h, cond):
@@ -55,7 +64,7 @@ class FlowHead(nn.Module):
 
     def forward(self, x, s, t, c):
         h = self.xproj(x)
-        cond = self.latentproj(c) + 1/2*(t + s)
+        cond = self.latentproj(c) + 1/2*(self.t_embedding(t) + self.s_embedding(s))
         for block in self.blocks:
             h = block(h, cond)
         return self.final(h, cond)
