@@ -12,3 +12,5 @@ model = PhononModel(config)
 model = model.to(device)
 
 optimizer = torch.optim.AdamW(model.parameters(), lr=3e-4)
+
+
