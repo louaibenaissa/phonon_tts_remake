@@ -14,6 +14,17 @@ from pocket_tts.utils.config import CONFIGS_DIR, load_config
 
 from tqdm import tqdm
 
+import sentencepiece as spm
+
+
+def train_tokenizer(rows, vocab_size=1000):
+    texts = [row["text"] for row in rows if row["split"] == "train"]
+    spm.SentencePieceTrainer.train(
+        sentence_iterator=iter(texts), model_prefix="data/tokenizer",
+        vocab_size=vocab_size, model_type="unigram", character_coverage=1.0,
+        max_sentencepiece_length=6, split_digits=True, byte_fallback=True,
+        normalization_rule_name="identity", remove_extra_whitespaces=False,
+        unk_id=0, bos_id=1, eos_id=2, pad_id=3, hard_vocab_limit=False)
 
 
 def load_codec(device):
@@ -93,6 +104,6 @@ if __name__ == "__main__":
     rows = read_file("data/LJSpeech-1.1")
     add_split(rows)
     encode_all(mimi, rows, device)
-    rows = read_file("data/LJSpeech-1.1")
-    for row in tqdm(rows[10:]):
-        print(f"id : {row["id"]} | start: {row["start"]} | number of frames : {row["n_frames"]} | split : {row['split']}")
+    latents = load_file("data/latents.safetensors")["latents"]
+    compute_stats(latents, rows)
+    train_tokenizer(rows)
