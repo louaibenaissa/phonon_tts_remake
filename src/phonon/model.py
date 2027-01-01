@@ -3,6 +3,7 @@ import math
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from torch.nn.utils.rnn import pad_sequence
 
 from phonon.transformer import Transformer, ModelConfig
 from phonon.flow_head import FlowHead
@@ -20,39 +21,42 @@ class PhononModel(nn.Module):
         self.embedding = nn.Embedding(cfg.vocab_size, cfg.dmodel, padding_idx=3)
         self.stop_head = nn.Linear(cfg.dmodel, 1)
 
-        self.bos = nn.Parameter(torch.zeros(1, 1, 32))
+        self.bos = nn.Parameter(torch.zeros(1, 32))
 
-    def forward(self, voice, text_ids, latents):
-        B, _, _ = latents.shape
-        bos = self.bos.expand(B, -1, -1)
-        latents = torch.cat([bos, latents], dim=1) # B, T, 32
-        latproj = self.latlin(latents) # B, Tlat, 512
-        voicproj = self.reflin(voice) # B, Tvoice, 512
-        tex = self.embedding(text_ids) # B, lentex, 512
-        input = torch.cat([voicproj, tex, latproj], dim=1)
-        c = self.transformer(input)[:,-latents.shape[1]:,:]
-        stop = self.stop_head(c)
-        return c, stop
+    def forward(self, text_ids, latents, voices=None):
+        if voices is None :
+            voices = [None] * len(text_ids)
+        seqs = []
+        for text, lat, voice in zip(text_ids, latents, voices):
+            text = self.embedding(text)
+            lat = self.latlin(torch.cat([self.bos, lat]))
+            input = torch.cat([text, lat])
+            if voice is not None:
+                voice = self.reflin(voice)
+                input = torch.cat([voice, input])
+            seqs.append(input)          
+        x = pad_sequence(seqs, batch_first=True)
+        out = self.transformer(x)
+        cs = []
+        stops = []
+        for i in range(len(seqs)):
+            end = len(seqs[i])
+            f = len(latents[i]) + 1
+            c = out[i, end-f:end]
+            stops.append(self.stop_head(c))
+            cs.append(c)
+        cs = torch.cat(cs)
+        stops = torch.cat(stops).squeeze(-1)
+        return cs, stops
     
     @torch.no_grad()
-    def generate(self, voice, text_ids, max_frames, threshold):
-        latents = torch.empty(1, 0, 32)
-        while latents.shape[1] < max_frames:
-            c, stop = self(voice, text_ids, latents)
-            if stop[:, -1, :] > threshold :
+    def generate(self, text_ids, max_frames, threshold, voice=None):
+        latents = torch.empty(0, 32, device=text_ids.device)
+        while len(latents) < max_frames:
+            c, stop = self([text_ids], [latents], [voice])
+            if stop[-1] > threshold :
                 break
-            x = torch.randn([1, 32])
-            vel = self.flow(x, 0, 1, c[:, -1, :])
-            latents = torch.cat([latents, (x + vel).unsqueeze(1)], dim=1)
+            x = torch.randn([1, 32], device=text_ids.device)
+            vel = self.flow(x, 0, 1, c[-1:])
+            latents = torch.cat([latents, x + vel])
         return latents
-
-if __name__ == "__main__":
-    model = PhononModel()
-    print(f"total is {sum([p.numel() for p in model.parameters()])}")
-    voice = torch.randn(1, 20, 512)
-    text_ids =  torch.randint(0, 4001, (1, 10))
-    max_frames=10
-    threshold=1e9
-    model.eval()
-    latents = model.generate(voice, text_ids, max_frames, threshold)
-    print(f'latent shape : {latents.shape}')

@@ -27,13 +27,13 @@ def lsd_loss(flow:FlowHead, x1, c):
     loss2 = loss(dXt, teacher)
     return loss1, loss2
 
-def phonon_loss(model, voice, text_ids, latents):
-    c, stop = model(voice, text_ids, latents)
-    c = c[:,:-1].flatten(0, 1)
-    latents = latents.flatten(0, 1)
-    loss1, loss2 = lsd_loss(model.flow, latents, c)
-    stoptargets = torch.zeros_like(stop)
-    stoptargets[:, -1] = 1
-    loss3 = F.binary_cross_entropy_with_logits(stop.flatten(0), stoptargets.flatten(0))
+def phonon_loss(flow, cs, stops, latents):
+    lengths = torch.tensor([len(lat) + 1 for lat in latents], device=stops.device)
+    last = torch.zeros(len(stops), dtype=torch.bool, device=stops.device)
+    last[lengths.cumsum(0) - 1] = True
+
+    x1 = torch.cat(latents)                       # (N_frames, 32)
+    loss1, loss2 = lsd_loss(flow, x1, cs[~last])
+    loss3 = F.binary_cross_entropy_with_logits(stops, last.float())
     return loss1, loss2, loss3
     
